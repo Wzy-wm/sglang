@@ -1,6 +1,7 @@
 # IBM Granite 4.2 (3B / 8B / 30B) Ascend NPU 适配与精度验收报告
 
 > 对应社区任务：[Ascend/sglang#1451](https://github.com/Ascend/sglang/issues/1451)  
+> 上游 PR：[sgl-project/sglang#54341](https://github.com/sgl-project/sglang/pull/54341)  
 > 认领人：`@Wzy-wm`  
 > 完成日期：`2026-12-01`  
 > 目标模型：`ibm-granite/granite-4.2-3b`（主验收规格）、`ibm-granite/granite-4.2-8b`、`ibm-granite/granite-4.2-30b`
@@ -9,10 +10,10 @@
 
 ## 1. 结论摘要
 
-1. **现有 NPU 路径零侵入直接复用（`direct_use`）**：经架构分析、参考实现差异审计（`audit_model_parity.py`：`verdict=no_reference` / 零 CUDA-only 依赖）及实机全链路验证，IBM Granite 4.2 全系列（3B / 8B / 30B）均属于标准 Dense `GraniteForCausalLM` 架构，可直接复用 SGLang 现有 `python/sglang/srt/models/granite.py` 与 `AscendAttentionBackend`（完整透传 Granite 特有的 muP `attention_multiplier = 1 / head_dim` 缩放因子），无需修改通用模型代码，避免与同批关联任务冲突。
+1. **现有 NPU 路径零侵入直接复用（`direct_use`）**：经架构分析、参考实现差异审计（`audit_model_parity.py` 返回 `verdict=delta`，候选差异仅来自 MoE/Mamba 变体 `granitemoe.py` / `granitemoehybrid.py`，经人工核对不适用于纯 Dense `GraniteForCausalLM`；目标文件 `granite.py` 零 CUDA-only 依赖）及实机全链路验证，IBM Granite 4.2 全系列（3B / 8B / 30B）均属于标准 Dense `GraniteForCausalLM` 架构，可直接复用 SGLang 现有 `python/sglang/srt/models/granite.py` 与 `AscendAttentionBackend`（完整透传 Granite 特有的 muP `attention_multiplier = 1 / head_dim` 缩放因子），无需修改通用模型代码，避免与同批关联任务冲突。
 2. **功能与特性全量验证通过**：
    - ACLGraph 全程开启稳定运行（3B 捕获 36 档 batch size `bs=1..256` 仅耗时 `4.58s`）。
-   - SGLang 内置 `--reasoning-parser auto`（`nemotron_3`）与 `--tool-call-parser auto`（`granite_toolcall_parser`）在 Ascend NPU 上对 3B / 8B 的 `thinking`、`non-thinking`、`low-effort` 与 `tool-call` 全部验证通过；上游解析器单元测试 `test_granite_toolcall_detector.py` 6/6 OK。
+   - SGLang 内置 `--reasoning-parser auto`（`granite_thinking_parser`）与 `--tool-call-parser auto`（`granite_toolcall_parser`）在 Ascend NPU 上对 3B / 8B 的 `thinking`、`non-thinking`、`low-effort` 与 `tool-call` 全部验证通过；上游解析器单元测试 `test_granite_toolcall_detector.py` 6/6 OK。
    - 3B / 8B / 30B 三规格配置加载全部通过；3B 与 8B 完成真实权重完整精度评测；30B 完成单卡 128GB A5 全 64 层 Dummy 权重启动与推理冒烟（`max_model_len=131072`）。
 3. **精度与官方基线 / HF 金标准一致**：
    - **HF NPU BF16 Eager 数值一致性（3B）**：5/5（**100%**）Top-1 next-token 精确一致，3/5 完整 32-token greedy 逐字一致，排除算子精度漂移。
@@ -44,15 +45,15 @@
 
 - 本次可用的昇腾开发环境（`DevEnv_155656`）仅配备 **1 卡 Ascend 950PR（A5, 128 GB HBM）**，无 Ascend Atlas 800I **A3** 机器资源，因此本次全量真机验收在 **A5（Ascend 950PR）** 上完成。
 - 在代码中已保持通用兼容：
-  - 新增 NPU CI 用例 [test_npu_granite_4_2_3b.py](file:///Users/wzy/Documents/temp/sglang-npu-tasks/sglang/test/registered/npu/llm_models/test_npu_granite_4_2_3b.py) 继承 `GSM8KAscendMixin` 并注册到 `full-test-1-npu-a3`（`GSM8KAscendMixin.env` 自动继承外部 `os.environ`，在 A3 上默认走 ATB 路径、在 A5 上由环境传入 `ASCEND_USE_FIA=1` 走 FIA 路径，均无需硬编码设备分支）。
-  - 复现脚本 [run_granite_4_2_npu_eval.sh](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/scripts/run_granite_4_2_npu_eval.sh) 会通过 `npu-smi info` 自动检测 Ascend 950 系列并导出 `ASCEND_USE_FIA=1`，兼容 A3 与 A5。
+  - 新增 NPU CI 用例 [test_npu_granite_4_2_3b.py](https://github.com/Wzy-wm/sglang/blob/feat/granite-4.2-npu/test/registered/npu/llm_models/test_npu_granite_4_2_3b.py) 继承 `GSM8KAscendMixin` 并注册到 `full-test-1-npu-a3`（`GSM8KAscendMixin.env` 自动继承外部 `os.environ`，在 A3 上默认走 ATB 路径、在 A5 上由环境传入 `ASCEND_USE_FIA=1` 走 FIA 路径，均无需硬编码设备分支）。
+  - 复现脚本 [run_granite_4_2_npu_eval.sh](./scripts/run_granite_4_2_npu_eval.sh) 会通过 `npu-smi info` 自动检测 Ascend 950 系列并导出 `ASCEND_USE_FIA=1`，兼容 A3 与 A5。
 - 针对 `granite-4.2-30b`（BF16 权重 `54.53 GB`），考虑单卡评测耗时与主验收规格约定，已完整覆盖其 **配置加载验证 + 单卡 128GB A5 全 64 层 Dummy 权重启动推理验证**；完整精度评测覆盖了 **3B（主规格）** 与 **8B（扩展规格）** 两款真实权重模型。
 
 ---
 
 ## 3. Granite 4.2 三规格架构与覆盖情况
 
-通过 [verify_granite_4_2_configs.py](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/scripts/verify_granite_4_2_configs.py) 实测加载三规格配置与模型类解析（证据：[granite_4_2_config_check.json](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/output/granite_4_2_config_check.json)）：
+通过 [verify_granite_4_2_configs.py](./scripts/verify_granite_4_2_configs.py) 实测加载三规格配置与模型类解析（证据：`adapter_workspace/output/granite_4_2_config_check.json`）：
 
 | 规格 | ModelScope / HF ID | 架构类 | 层数 | `hidden` | Heads (Q/KV) | `intermediate` | `rope_theta` | `attn_mult` | 上下文 | 验证覆盖情况 |
 | --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
@@ -66,7 +67,7 @@
 
 ### 4.1 数值一致性验证：HuggingFace Transformers NPU BF16 Eager vs SGLang NPU (3B)
 
-为排除算子实现或 attention scaling（`attention_multiplier = 1/64`）偏差，在同一张 Ascend 950PR 上分别使用 HuggingFace `transformers==5.19.0`（BF16 eager 模式）和 SGLang（`--attention-backend ascend`，`ASCEND_USE_FIA=1`，ACLGraph 开启）对 5 条覆盖常识、算术、代码、物理、代数的确定性 Prompt 执行 greedy（`temperature=0.0`, `max_new_tokens=32`）逐 token 对照（证据：[hf_vs_sglang_parity_3b.json](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/output/hf_vs_sglang_parity_3b.json)）：
+为排除算子实现或 attention scaling（`attention_multiplier = 1/64`）偏差，在同一张 Ascend 950PR 上分别使用 HuggingFace `transformers==5.19.0`（BF16 eager 模式）和 SGLang（`--attention-backend ascend`，`ASCEND_USE_FIA=1`，ACLGraph 开启）对 5 条覆盖常识、算术、代码、物理、代数的确定性 Prompt 执行 greedy（`temperature=0.0`, `max_new_tokens=32`）逐 token 对照（证据：`adapter_workspace/output/hf_vs_sglang_parity_3b.json`）：
 
 | Prompt 摘要 | HF Top-1 ID | SGLang Top-1 ID | Top-1 一致 | 32-token 逐字一致 | 说明 |
 | --- | ---: | ---: | :---: | :---: | --- |
@@ -99,7 +100,7 @@
 
 ### 5.1 Thinking 模式与 Tool-Calling 实测（3B & 8B）
 
-使用 `--reasoning-parser auto --tool-call-parser auto` 启动服务（日志：[granite_3b_features.txt](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/output/granite_3b_features.txt)、[granite_8b_features.txt](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/output/granite_8b_features.txt)）：
+使用 `--reasoning-parser auto --tool-call-parser auto` 启动服务（日志：`adapter_workspace/output/granite_3b_features.txt`、`adapter_workspace/output/granite_8b_features.txt`）：
 
 - **3B**：
   - `thinking` (`enable_thinking=True`): `reasoning_len=274`, `content='391'` ✅
@@ -114,7 +115,7 @@
 
 ### 5.2 容量基线（`8K/1K bs=16` 吞吐延迟 + `128K` 长上下文）
 
-证据日志：[capacity_128k_bs16.log](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/logs/capacity_128k_bs16.log)（`granite-4.2-3b`, TP=1, BF16, ACLGraph 开启）：
+证据日志：`adapter_workspace/logs/capacity_128k_bs16.log`（`granite-4.2-3b`, TP=1, BF16, ACLGraph 开启）：
 
 - **并发压测（`sglang.benchmark.serving`, `random-ids`, `isl=8192`, `osl=1024`, `max_concurrency=16`, `num_prompts=32`, `warmup=4`）**：
   - 成功率：`32/32`（`26.99s`）
@@ -132,12 +133,12 @@
 
 ### 6.1 合入 `sgl-project/sglang`（`main` 分支）的最小化变更
 
-仅涉及 NPU 测试基础设施，未改动任何通用模型或 GPU 代码：
+上游 `sglang/test/` 目前无专门的 GPU Granite 4.2 E2E 回归用例（仅有 `test/registered/unit/function_call/test_granite_toolcall_detector.py` 单元测试，实测 6/6 OK），因此本次参照同目录既有 NPU LLM GSM8K 测试规范补充 NPU CI 用例；变更仅涉及 NPU 测试基础设施，未改动任何通用模型或 GPU 代码：
 
-1. [python/sglang/test/ascend/test_ascend_utils.py](file:///Users/wzy/Documents/temp/sglang-npu-tasks/sglang/python/sglang/test/ascend/test_ascend_utils.py)：新增 `GRANITE_4_2_3B_WEIGHTS_PATH`、`GRANITE_4_2_8B_WEIGHTS_PATH`、`GRANITE_4_2_30B_WEIGHTS_PATH` 常量。
-2. [test/registered/npu/llm_models/test_npu_granite_4_2_3b.py](file:///Users/wzy/Documents/temp/sglang-npu-tasks/sglang/test/registered/npu/llm_models/test_npu_granite_4_2_3b.py)：参照 `test_npu_afm_4_5b.py` / `test_npu_gemma_3_4b_it_llm.py` 新增 Granite 4.2 3B NPU GSM8K 精度回归用例（`accuracy = 0.72`，`suite="full-test-1-npu-a3"`, `nightly=True`）。
+1. [python/sglang/test/ascend/test_ascend_utils.py](https://github.com/Wzy-wm/sglang/blob/feat/granite-4.2-npu/python/sglang/test/ascend/test_ascend_utils.py)：新增 `GRANITE_4_2_3B_WEIGHTS_PATH`、`GRANITE_4_2_8B_WEIGHTS_PATH`、`GRANITE_4_2_30B_WEIGHTS_PATH` 常量。
+2. [test/registered/npu/llm_models/test_npu_granite_4_2_3b.py](https://github.com/Wzy-wm/sglang/blob/feat/granite-4.2-npu/test/registered/npu/llm_models/test_npu_granite_4_2_3b.py)：参照 `test_npu_afm_4_5b.py` / `test_npu_gemma_3_4b_it_llm.py` 新增 Granite 4.2 3B NPU GSM8K 精度回归用例（`accuracy = 0.72`，`suite="full-test-1-npu-a3"`, `nightly=True`）。
 
-单测实跑命令与结果（日志：[unittest_granite_4_2_3b.log](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/logs/unittest_granite_4_2_3b.log)）：
+单测实跑命令与结果（日志：`adapter_workspace/logs/unittest_granite_4_2_3b.log`）：
 ```bash
 # Ascend 950 (A5) 需导出 ASCEND_USE_FIA=1；Ascend A3 可直接运行
 ASCEND_USE_FIA=1 python3.12 test/registered/npu/llm_models/test_npu_granite_4_2_3b.py
@@ -146,16 +147,16 @@ ASCEND_USE_FIA=1 python3.12 test/registered/npu/llm_models/test_npu_granite_4_2_
 
 ### 6.2 可复现测试脚本
 
-- 3B/8B/30B 配置加载校验脚本：[verify_granite_4_2_configs.py](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/scripts/verify_granite_4_2_configs.py)
-- 一键全流程 NPU 验证脚本（环境审计 → 配置校验 → Dummy/Real 冒烟 → GSM8K → Thinking/Tool-Call → `sgl-eval mmlu_pro`）：[run_granite_4_2_npu_eval.sh](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/scripts/run_granite_4_2_npu_eval.sh)
+- 3B/8B/30B 配置加载校验脚本：[verify_granite_4_2_configs.py](./scripts/verify_granite_4_2_configs.py)
+- 一键全流程 NPU 验证脚本（环境审计 → 配置校验 → Dummy/Real 冒烟 → GSM8K → Thinking/Tool-Call → `sgl-eval mmlu_pro`）：[run_granite_4_2_npu_eval.sh](./scripts/run_granite_4_2_npu_eval.sh)
 
 ---
 
 ## 7. `sglang-npu-adapter` Skill 使用记录与质量门禁
 
-严格按照 `Ascend/sglang`（`model_adapter_skills` 分支）中的 `sglang-npu-adapter` 完成 Step 0–8，最终产物目录位于 [adapter_workspace/](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/)，自动生成中文教程见 [granite-4.2-3b.md](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/output/granite-4.2-3b.md)。
+严格按照 `Ascend/sglang`（`model_adapter_skills` 分支）中的 `sglang-npu-adapter` 完成 Step 0–8，完整过程产物位于本地 `adapter_workspace/`（含自动生成的中文适配教程 `adapter_workspace/output/granite-4.2-3b.md`）。
 
-Step 8 官方质量门禁输出（[quality_gate_check.txt](file:///Users/wzy/Documents/temp/sglang-npu-tasks/1451-granite-4.2/adapter_workspace/logs/quality_gate_check.txt)，退出码 `0`）：
+Step 8 官方质量门禁输出（`adapter_workspace/logs/quality_gate_check.txt`，退出码 `0`）：
 
 ```text
 [check-step-complete] 质量门禁检查...
@@ -179,4 +180,6 @@ Step 8 官方质量门禁输出（[quality_gate_check.txt](file:///Users/wzy/Doc
 [check-step-complete] 全部通过,可以进入 Step 8 交接
 ```
 
-> **提示**：提交至社区 Issue `#1451` 与 PR 描述时，请在此处补充 `sglang-npu-adapter` 执行过程及上述门禁输出的终端截图。
+### Skill 质量门禁与 NPU 单测执行截图
+
+![sglang-npu-adapter quality gate and NPU CI unittest](./skill_quality_gate.png)
