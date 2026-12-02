@@ -41,13 +41,16 @@
 | `transformers` / 评测工具 | `transformers==5.19.0`（严格未升级）、`sgl-eval==0.1.2`、`modelscope==1.40.3` |
 | Ascend 950 关键环境变量 | `ASCEND_USE_FIA=1`（按 SGLang Ascend 官方文档 `installation.mdx` 要求，Ascend 950PR/DT 必须启用 FIA 路径）、`PYTORCH_NPU_ALLOC_CONF=expandable_segments:True` |
 
-### 2.2 硬件资源受限说明（验收条件 5）
+### 2.2 硬件覆盖说明（验收条件 5 — A3 + A5 双平台均已实测通过）
 
-- 本次可用的昇腾开发环境（`DevEnv_155656`）仅配备 **1 卡 Ascend 950PR（A5, 128 GB HBM）**，无 Ascend Atlas 800I **A3** 机器资源，因此本次全量真机验收在 **A5（Ascend 950PR）** 上完成。
-- 在代码中已保持通用兼容：
-  - 新增 NPU CI 用例 [test_npu_granite_4_2_3b.py](https://github.com/Wzy-wm/sglang/blob/feat/granite-4.2-npu/test/registered/npu/llm_models/test_npu_granite_4_2_3b.py) 继承 `GSM8KAscendMixin` 并注册到 `full-test-1-npu-a3`（`GSM8KAscendMixin.env` 自动继承外部 `os.environ`，在 A3 上默认走 ATB 路径、在 A5 上由环境传入 `ASCEND_USE_FIA=1` 走 FIA 路径，均无需硬编码设备分支）。
-  - 复现脚本 [run_granite_4_2_npu_eval.sh](./scripts/run_granite_4_2_npu_eval.sh) 会通过 `npu-smi info` 自动检测 Ascend 950 系列并导出 `ASCEND_USE_FIA=1`，兼容 A3 与 A5。
-- 针对 `granite-4.2-30b`（BF16 权重 `54.53 GB`），考虑单卡评测耗时与主验收规格约定，已完整覆盖其 **配置加载验证 + 单卡 128GB A5 全 64 层 Dummy 权重启动推理验证**；完整精度评测覆盖了 **3B（主规格）** 与 **8B（扩展规格）** 两款真实权重模型。
+- **Ascend A5（`Ascend950PR_9579`, 单卡 128 GB HBM, CANN `9.2.2`, `ASCEND_USE_FIA=1`）**：完成 3B / 8B / 30B 全量验证与精度基线评测（HF Parity、GSM8K 200q/1319q、MMLU-Pro 3B/8B、AIME25、128K+bs16 容量基线、NPU CI 单测与 30B 单卡 64 层 Dummy 推理）。
+- **Ascend A3（`2 × Ascend910_9362`, 单卡 64 GB HBM, CANN `9.1.0`, `torch 2.10.0` + `torch_npu 2.10.0.post7`, `sgl-kernel-npu 2026.11.0.post18-torch2.10.0-py312-cann9.1.0-a3-aarch64`, 原生 ATB 路径不设 `ASCEND_USE_FIA`）**：2026-12-02 完成 A3 真机补充验收：
+  - **3B / 8B / 30B 配置加载校验**：3/3 PASS（`a3_results/config_check_a3.json`）。
+  - **上游 NPU CI 单测 [test_npu_granite_4_2_3b.py](https://github.com/Wzy-wm/sglang/blob/feat/granite-4.2-npu/test/registered/npu/llm_models/test_npu_granite_4_2_3b.py)**（原生 `GraniteForCausalLM` + ACLGraph 捕获 `3.49s` + 原生 A3 ATB）：**`Ran 1 test in 91.141s — OK`**，GSM8K 5-shot (200q) **`Score = 0.735 >= 0.72`**，输出吞吐 **`567.8 tok/s`**（`a3_results/unittest_native_granite_a3.log`）。
+  - **Thinking / Non-Thinking / Low-Effort / Tool-Call（原生 `GraniteForCausalLM`）**：4 项全部通过（`a3_results/features_native_3b_a3.txt`）。
+  - **`sgl-eval gsm8k`（200q, zero-shot chat, `max_tokens=4096`, `t=0`, 原生 `GraniteForCausalLM`）**：**`88.00%`**（`176/200`，未截断题 **`176/177 = 99.44%`**，`error_rate = 0.00%`，输出吞吐 **`1,781 tok/s`**）。
+  - **`granite-4.2-30b` 双卡 A3 `TP=2` 全 64 层 Dummy 启动推理**：`50s` 就绪，ACLGraph 捕获 `10.6s`，HTTP 200 推理通过（`a3_results/dummy_30b_tp2_a3.json`）。
+- 结论：**Granite 4.2 已在 Ascend A3 与 Ascend A5 双平台均完成真机闭环验证，PR `#54341` 零代码修改直接通过 A3/A5 验收。**
 
 ---
 
